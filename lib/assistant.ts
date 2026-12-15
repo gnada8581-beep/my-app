@@ -110,6 +110,7 @@ export function outputSchema(remaining: Topic[], unknown: Topic[] = []) {
   return z.object({
     // 답을 고르기 전에 모르는 항목부터 적게 한다.
     missingTopics: z.array(z.enum(TOPICS)),
+    recruitsPatients: z.boolean(),
     reply: replies,
   });
 }
@@ -158,6 +159,9 @@ export function instructions(documents: SourceDocument[]) {
 # 모르는 항목 적기
 missingTopics에는 아래 다섯 항목 중 대화 전체를 읽어도 알 수 없는 것을 모두 적습니다. 사용자가 이미 말했거나 말에서 분명히 알 수 있는 항목, "잘 모르겠어요"라고 답한 항목은 적지 않습니다. 추측해서 아는 것으로 치지 않습니다. 생체신호와 관련 없는 요청이면 비웁니다.
 
+# 환자 모집 여부 적기
+recruitsPatients에는 질병이나 증상이 있는 사람을 모집하거나 측정하면 true, 아니면 false를 적습니다. 건강한 사람과 환자를 함께 모집해도 true입니다. "환자가 아닌 성인"처럼 환자가 없다고 했거나 대상자를 모르면 false입니다.
+
 # 응답 종류
 - question: 판단에 필요한 정보가 빠졌을 때. 아래 다섯 항목 중 사용자의 말에서 알 수 없는 것을 하나 골라 topic에 적고, message에 그 항목만 묻습니다. 한 번에 하나만 묻고, 답하기 쉽게 예를 짧게 듭니다.
   · 측정 목적
@@ -175,7 +179,8 @@ missingTopics에는 아래 다섯 항목 중 대화 전체를 읽어도 알 수 
 - 같은 질문에는 늘 같은 결과가 나오도록 "건강에 관한 정보"인지는 다음처럼 나눕니다.
   · 질병, 증상, 진단, 치료나 회복 정도를 알아보거나 환자의 상태를 평가함: "높음"
   · 스트레스, 피로, 수면의 질처럼 건강에 드는지 자료에 명시되지 않은 상태를 추정함: 해석이 갈리므로 "추가 확인 필요"
-  · 개인을 식별하지 않고 건강 상태도 추론하지 않음: "낮음"
+  · 환자를 모집하지만 신호로 건강 상태를 추론하지 않음: 환자라는 사실과 신호가 함께 다뤄질 수 있어 해석이 갈리므로 "추가 확인 필요". toCheck에는 신호를 병명이나 환자 명단과 연결해 보관하는지 확인하라고 적습니다.
+  · 환자를 모집하지 않고, 개인을 식별하지 않고, 건강 상태도 추론하지 않음: "낮음"
   개인을 식별하려고 신호에서 특징을 추출하면 건강과 상관없이 "높음"입니다.
 - 사용자가 "잘 모르겠어요"라고 답한 항목은 다시 묻지 않습니다. 뒤에 그 항목을 알려주면 알려준 내용으로 판단합니다. 남은 항목이 있으면 이어서 묻습니다. 판단할 때 측정 목적, 개인 식별 여부, 건강 상태 추론 여부를 모르면 민감정보 판단을, 연구 대상자, 신체 부담 여부를 모르면 IRB 판단을 "추가 확인 필요"로 합니다. 무엇을 모르는지 reason에 적고, 확인하는 방법을 toCheck에 구체적으로 적습니다.
 - 근거는 아래 <documents>에 있는 내용만 사용합니다. 기억하고 있는 법 지식으로 빈 곳을 채우지 마세요.
@@ -208,6 +213,17 @@ const NO_EVIDENCE: Judgment = {
     "자료집에서 판단을 뒷받침할 근거를 찾지 못했습니다. 추측하지 않고 추가 확인이 필요한 것으로 표시합니다.",
   citations: [],
   toCheck: ["소속 기관 IRB나 개인정보 담당 부서에 해당 여부를 문의하세요."],
+};
+
+// 환자의 신호인데 AI가 "낮음"으로 답했을 때 대신 보여주는 내용
+const PATIENT_SIGNAL = {
+  level: "추가 확인 필요" as const,
+  reason:
+    "신호로 건강 상태를 알아보지 않더라도, 환자를 모집하면 환자라는 사실이 신호와 함께 다뤄질 수 있습니다. 이 경우 건강에 관한 정보에 해당하는지는 추가 확인이 필요합니다.",
+  toCheck: [
+    "신호를 참가자의 병명이나 환자 명단과 연결해 보관하는지 확인하세요.",
+    "소속 기관의 개인정보 보호 담당자에게 민감정보에 해당하는지 문의하세요.",
+  ],
 };
 
 function checkJudgment(
@@ -248,6 +264,7 @@ function checkJudgment(
 export function applyRules(
   reply: ModelReply,
   documents: SourceDocument[],
+  recruitsPatients = false,
 ): Reply {
   if (reply.type === "already_measured") {
     return { type: "already_measured", message: ALREADY_MEASURED };
@@ -269,7 +286,13 @@ export function applyRules(
     ],
     signals: reply.signals.slice(0, MAX_SIGNALS).map((signal) => ({
       name: signal.name,
-      ...checkJudgment(signal, documents),
+      ...checkJudgment(
+        // 환자의 신호는 위험을 놓치지 않도록 "낮음"으로 답하지 않는다.
+        recruitsPatients && signal.level === "낮음"
+          ? { ...signal, ...PATIENT_SIGNAL }
+          : signal,
+        documents,
+      ),
     })),
     irb: {
       ...irb,

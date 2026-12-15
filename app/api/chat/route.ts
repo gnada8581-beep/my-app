@@ -111,6 +111,7 @@ export async function POST(request: Request) {
       reply: applyRules(
         askBeforeJudging(response.output_parsed, remaining),
         documents,
+        response.output_parsed.recruitsPatients,
       ),
     });
   } catch (error) {

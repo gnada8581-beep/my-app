@@ -35,6 +35,27 @@ describe("근거 걸러내기", () => {
   });
 });
 
+describe("환자의 신호", () => {
+  const signalLevel = (level: "높음" | "낮음", recruitsPatients: boolean) => {
+    const reply = judgment([real]);
+    if (reply.type !== "judgment") throw new Error("판단이어야 한다");
+    reply.signals[0].level = level;
+    const result = applyRules(reply, documents, recruitsPatients);
+    if (result.type !== "judgment") throw new Error("판단이어야 한다");
+    return result.signals[0];
+  };
+
+  it("AI가 '낮음'으로 답해도 '추가 확인 필요'와 확인할 내용으로 바꾼다", () => {
+    expect(signalLevel("낮음", true).level).toBe("추가 확인 필요");
+    expect(signalLevel("낮음", true).toCheck).not.toEqual([]);
+  });
+
+  it("'높음'이거나 환자가 아니면 그대로 둔다", () => {
+    expect(signalLevel("높음", true).level).toBe("높음");
+    expect(signalLevel("낮음", false).level).toBe("낮음");
+  });
+});
+
 describe("IRB 안내", () => {
   it("'높음'이면 절차는 5단계까지, 문서와 기관은 빠짐없이 안내한다", () => {
     const steps = ["1", "2", "3", "4", "5", "6"];
@@ -57,7 +78,7 @@ describe("추가 질문 개수", () => {
     const remaining = remainingTopics(asked(2));
     expect(remaining).toEqual(TOPICS.slice(2));
     const question = (topic: string) => ({
-      missingTopics: [],
+      missingTopics: [], recruitsPatients: false,
       reply: { type: "question", topic, message: "?" },
     });
     expect(outputSchema(remaining).safeParse(question(TOPICS[0])).success).toBe(false);
@@ -66,7 +87,7 @@ describe("추가 질문 개수", () => {
 
   it("5개를 모두 물으면 더 물을 수 없다", () => {
     const schema = outputSchema(remainingTopics(asked(5)));
-    const question = { missingTopics: [], reply: { type: "question", topic: TOPICS[0], message: "?" } };
+    const question = { missingTopics: [], recruitsPatients: false, reply: { type: "question", topic: TOPICS[0], message: "?" } };
     expect(schema.safeParse(question).success).toBe(false);
   });
 
@@ -86,10 +107,10 @@ describe("예외 상황", () => {
     expect(unknownTopics(turns)).toEqual(["건강 상태 추론 여부"]);
     const schema = outputSchema(remainingTopics(turns), unknownTopics(turns));
     const high = judgment([real]);
-    expect(schema.safeParse({ missingTopics: [], reply: high }).success).toBe(false);
+    expect(schema.safeParse({ missingTopics: [], recruitsPatients: false, reply: high }).success).toBe(false);
     if (high.type !== "judgment") throw new Error("판단이어야 한다");
     high.signals[0].level = "추가 확인 필요";
-    expect(schema.safeParse({ missingTopics: [], reply: high }).success).toBe(true);
+    expect(schema.safeParse({ missingTopics: [], recruitsPatients: false, reply: high }).success).toBe(true);
   });
 
   it("신호가 3개를 넘으면 나머지는 이름만 알려준다", () => {
@@ -130,7 +151,7 @@ describe("모르는 항목 처리", () => {
   });
 
   it("묻지 않은 항목을 모르면 판단 대신 먼저 묻는다", () => {
-    const output = { missingTopics: ["연구 대상자" as const], reply: judgment([real]) };
+    const output = { missingTopics: ["연구 대상자" as const], recruitsPatients: false, reply: judgment([real]) };
     const asked = askBeforeJudging(output, [...TOPICS]);
     expect(asked).toMatchObject({ type: "question", topic: "연구 대상자" });
     // 이미 물은 항목이면 되풀이하지 않고 판단한다.

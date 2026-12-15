@@ -128,6 +128,12 @@ export function Chat({
         </button>
       </header>
 
+      {/* 담당자가 정답표를 검토해 정확도를 확인하면 지운다. */}
+      <p className="mt-3 rounded-lg bg-notice px-3 py-2 text-sm text-on-notice">
+        시험판이에요. 판단이 정확한지 아직 전문 담당자의 검토를 받지 않았으니
+        참고용으로만 쓰고, 소속 기관에 꼭 확인하세요.
+      </p>
+
       {/* relative가 없으면 화면 읽기용 숨은 글자 때문에 페이지 전체가 길어진다. */}
       <main className="relative flex-1 overflow-y-auto py-6">
         {messages.length === 0 ? (
