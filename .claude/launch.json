@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "my-app", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 3000 }
+    { "name": "my-app", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 3000 },
+    { "name": "my-app-limit-2", "runtimeExecutable": "cmd", "runtimeArgs": ["/c", "set DAILY_LIMIT=2&& npm run dev"], "port": 3000 }
   ]
 }

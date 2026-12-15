@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import OpenAI from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
@@ -11,6 +12,7 @@ import {
 import { findPrivateInfo, privateInfoMessage } from "@/lib/private-info";
 import { documents } from "@/lib/sources";
 import { MAX_INPUT_LENGTH, MAX_SENDS, TOPICS } from "@/lib/types";
+import { addUsage, dailyLimit, USAGE_COOKIE, usedToday } from "@/lib/usage";
 
 export const maxDuration = 120;
 
@@ -55,6 +57,17 @@ export async function POST(request: Request) {
   );
   if (kinds.length > 0) return fail(400, privateInfoMessage(kinds));
 
+  // 새 상담의 첫 질문일 때만 횟수를 확인하고 센다. 이어지는 답은 세지 않는다. (PLAN 6번)
+  const isNew = turns.length === 1;
+  const cookieStore = await cookies();
+  const usage = cookieStore.get(USAGE_COOKIE)?.value;
+  if (isNew && usedToday(usage) >= dailyLimit()) {
+    return fail(
+      429,
+      `오늘 할 수 있는 상담 ${dailyLimit()}회를 모두 썼어요. 내일(한국 시간 0시부터) 다시 이용해 주세요.`,
+    );
+  }
+
   // 키는 서버에서만 읽고 브라우저로 보내지 않는다. (PRD 7번)
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
@@ -64,7 +77,8 @@ export async function POST(request: Request) {
   const client = new OpenAI({ apiKey, timeout: 40_000, maxRetries: 1 });
 
   try {
-    const response = await client.responses.parse({
+    const response = await client.responses.parse(
+      {
       model: MODEL,
       // 대화를 OpenAI의 응답 보관함에 저장하지 않도록 한다.
       store: false,
@@ -73,16 +87,32 @@ export async function POST(request: Request) {
       text: {
         format: zodTextFormat(outputSchema(remainingTopics(turns), unknownTopics(turns)), "reply"),
       },
-    });
+    },
+      // 사용자가 기다리다 새 상담을 누르면 AI 요청도 멈춘다.
+      { signal: request.signal },
+    );
 
     if (!response.output_parsed) {
       return fail(502, "AI가 답변을 완성하지 못했습니다. 표현을 바꿔 다시 보내 주세요.");
+    }
+    // 답을 받은 상담만 센다. 오류가 나면 여기까지 오지 않는다.
+    if (isNew) {
+      cookieStore.set(USAGE_COOKIE, addUsage(usage), {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 60 * 60 * 24,
+      });
     }
     return Response.json({
       reply: applyRules(response.output_parsed.reply, documents),
     });
   } catch (error) {
     // 대화 내용은 남기지 않고 오류 종류만 기록한다. (PRD 7번)
+    if (error instanceof OpenAI.APIUserAbortError) {
+      return fail(499, "요청을 취소했습니다.");
+    }
     if (error instanceof OpenAI.AuthenticationError) {
       console.error("OpenAI 오류: 인증 실패");
       return fail(502, "OpenAI 키가 올바르지 않습니다. .env의 OPENAI_API_KEY를 확인해 주세요.");
