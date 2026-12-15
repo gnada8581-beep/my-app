@@ -32,3 +32,9 @@ npm test
 ## 정확도 확인
 
 방법은 `eval/README.md`에 있습니다. 정답표를 아직 채우지 않아 정답률은 재지 않았습니다.
+
+## 공개 주소
+
+https://my-app-mu-five-57.vercel.app (Vercel 프로젝트 `my-app`)
+
+코드를 고쳐도 자동으로 올라가지 않습니다. Vercel CLI로 `vercel deploy --prod`를 실행해야 바뀝니다.
