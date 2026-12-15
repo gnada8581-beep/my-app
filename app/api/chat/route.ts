@@ -6,7 +6,9 @@ import {
   instructions,
   outputSchema,
   remainingTopics,
+  unknownTopics,
 } from "@/lib/assistant";
+import { findPrivateInfo, privateInfoMessage } from "@/lib/private-info";
 import { documents } from "@/lib/sources";
 import { MAX_INPUT_LENGTH, MAX_SENDS, TOPICS } from "@/lib/types";
 
@@ -46,14 +48,20 @@ export async function POST(request: Request) {
     return fail(400, "질문을 읽지 못했습니다. 내용을 확인하고 다시 보내 주세요.");
   }
 
+  const { turns } = parsed.data;
+  // 화면에서 먼저 막지만, 서버에서도 확인해 외부 AI로 나가지 않게 한다.
+  const kinds = findPrivateInfo(
+    turns.filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n\n\n\n"),
+  );
+  if (kinds.length > 0) return fail(400, privateInfoMessage(kinds));
+
   // 키는 서버에서만 읽고 브라우저로 보내지 않는다. (PRD 7번)
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     return fail(503, "OpenAI 키가 없습니다. .env의 OPENAI_API_KEY를 확인해 주세요.");
   }
 
-  const { turns } = parsed.data;
-  const client = new OpenAI({ apiKey, timeout: 55_000, maxRetries: 1 });
+  const client = new OpenAI({ apiKey, timeout: 40_000, maxRetries: 1 });
 
   try {
     const response = await client.responses.parse({
@@ -63,7 +71,7 @@ export async function POST(request: Request) {
       instructions: instructions(documents),
       input: turns.map((turn) => ({ role: turn.role, content: turn.text })),
       text: {
-        format: zodTextFormat(outputSchema(remainingTopics(turns)), "reply"),
+        format: zodTextFormat(outputSchema(remainingTopics(turns), unknownTopics(turns)), "reply"),
       },
     });
 

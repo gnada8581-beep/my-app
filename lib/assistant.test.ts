@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRules, outputSchema, remainingTopics } from "./assistant";
+import { applyRules, outputSchema, remainingTopics, unknownTopics } from "./assistant";
 import type { ModelReply } from "./assistant";
 import { documents } from "./sources";
 import { TOPICS } from "./types";
@@ -13,6 +13,7 @@ function judgment(citations: (typeof real)[], steps = ["1단계"]): ModelReply {
   return {
     type: "judgment",
     signals: [{ name: "심박", ...base }],
+    omittedSignals: [],
     irb: { ...base, steps, requiredDocuments: [], contacts: [] },
   };
 }
@@ -71,5 +72,32 @@ describe("추가 질문 개수", () => {
   it("판단이 끝나면 새로 물을 수 있다", () => {
     const turns: Turn[] = [...asked(5), { role: "assistant", text: "판단" }];
     expect(remainingTopics(turns)).toHaveLength(5);
+  });
+});
+
+describe("예외 상황", () => {
+  it("'잘 모르겠어요'라고 답한 항목의 판단은 '추가 확인 필요'만 고를 수 있다", () => {
+    const turns: Turn[] = [
+      { role: "user", text: "심박 측정" },
+      { role: "assistant", text: "질문", topic: "건강 상태 추론 여부" },
+      { role: "user", text: "잘 모르겠어요" },
+    ];
+    expect(unknownTopics(turns)).toEqual(["건강 상태 추론 여부"]);
+    const schema = outputSchema(remainingTopics(turns), unknownTopics(turns));
+    const high = judgment([real]);
+    expect(schema.safeParse({ reply: high }).success).toBe(false);
+    if (high.type !== "judgment") throw new Error("판단이어야 한다");
+    high.signals[0].level = "추가 확인 필요";
+    expect(schema.safeParse({ reply: high }).success).toBe(true);
+  });
+
+  it("신호가 3개를 넘으면 나머지는 이름만 알려준다", () => {
+    const reply = judgment([real]);
+    if (reply.type !== "judgment") throw new Error("판단이어야 한다");
+    reply.signals = ["심박", "뇌파", "호흡", "체온"].map((name) => ({ ...reply.signals[0], name }));
+    const result = applyRules(reply, documents);
+    if (result.type !== "judgment") throw new Error("판단이어야 한다");
+    expect(result.signals).toHaveLength(3);
+    expect(result.omittedSignals).toEqual(["체온"]);
   });
 });

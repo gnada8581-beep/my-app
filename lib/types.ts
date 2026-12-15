@@ -31,8 +31,12 @@ export type Judgment = {
 export type Reply =
   | { type: "question"; topic: Topic; message: string }
   | { type: "out_of_scope"; message: string }
+  /** 이미 측정을 시작했거나 끝낸 경우. 위법 여부는 판단하지 않는다. (PRD 예외 상황) */
+  | { type: "already_measured"; message: string }
   | {
       type: "judgment";
+      /** 한 번에 다룰 수 있는 개수를 넘어 이번에 답하지 않은 신호 */
+      omittedSignals: string[];
       signals: ({ name: string } & Judgment)[];
       irb: Judgment & {
         steps: string[];
@@ -47,5 +51,7 @@ export type Turn =
   | { role: "assistant"; text: string; topic?: Topic };
 
 export const MAX_INPUT_LENGTH = 1000;
+/** 추가 질문에 답을 모를 때 누르는 버튼의 글 */
+export const UNKNOWN_ANSWER = "잘 모르겠어요";
 /** 한 상담에서 사용자가 보낼 수 있는 횟수 (PLAN 6번) */
 export const MAX_SENDS = 10;

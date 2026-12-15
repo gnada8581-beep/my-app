@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MAX_INPUT_LENGTH, MAX_SENDS } from "@/lib/types";
+import { findPrivateInfo, privateInfoMessage } from "@/lib/private-info";
+import { MAX_INPUT_LENGTH, MAX_SENDS, UNKNOWN_ANSWER } from "@/lib/types";
 import type { Reply, Turn } from "@/lib/types";
 import { ReplyView, replyToText } from "./reply";
 
@@ -47,9 +48,20 @@ export function Chat({
     lastRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [messages.length]);
 
-  async function send() {
-    const text = input.trim();
+  const last = messages.at(-1);
+  const asking = last?.role === "assistant" && last.reply.type === "question";
+
+  async function send(written: string) {
+    const text = written.trim();
     if (!text || loading || full) return;
+
+    // 개인정보 형식이 있으면 서버로도 보내지 않고 입력창에 그대로 둔다. (PRD 예외 상황)
+    const kinds = findPrivateInfo(text);
+    if (kinds.length > 0) {
+      setError(privateInfoMessage(kinds));
+      inputRef.current?.focus();
+      return;
+    }
 
     const next: Message[] = [...messages, { role: "user", text }];
     const controller = new AbortController();
@@ -169,7 +181,18 @@ export function Chat({
               </li>
             ))}
             {loading && (
-              <li className="text-muted">자료를 확인하고 있어요. 10초쯤 걸려요.</li>
+              <li role="status" className="text-muted">자료를 확인하고 있어요. 10초쯤 걸려요.</li>
+            )}
+            {asking && !full && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => send(UNKNOWN_ANSWER)}
+                  className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium hover:border-accent"
+                >
+                  {UNKNOWN_ANSWER}
+                </button>
+              </li>
             )}
           </ol>
         )}
@@ -178,7 +201,7 @@ export function Chat({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          send();
+          send(input);
         }}
         className="space-y-2 border-t border-line py-4"
       >
@@ -205,7 +228,7 @@ export function Chat({
               // 한글을 조합하는 중의 Enter는 보내기로 보지 않는다.
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                send();
+                send(input);
               }
             }}
             rows={2}

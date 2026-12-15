@@ -8,12 +8,19 @@ const LEVEL_STYLE: Record<Level, string> = {
   "추가 확인 필요": "bg-notice text-on-notice",
 };
 
+function omittedText(names: string[]) {
+  return names.length === 0
+    ? []
+    : [`신호는 한 번에 3개까지 답해요. 나머지(${names.join(", ")})는 나누어 물어봐 주세요.`];
+}
+
 /** 다음 질문을 보낼 때 앞선 답변을 AI에게 글로 전해 준다. */
 export function replyToText(reply: Reply): string {
   if (reply.type !== "judgment") return reply.message;
   return [
     ...reply.signals.map((s) => `[민감정보 - ${s.name}] ${s.level}: ${s.reason}`),
     `[IRB 심의] ${reply.irb.level}: ${reply.irb.reason}`,
+    ...omittedText(reply.omittedSignals),
   ]
     .join("\n")
     .slice(0, 4000);
@@ -31,6 +38,11 @@ export function ReplyView({ reply }: { reply: Reply }) {
   const { signals, irb } = reply;
   return (
     <div className="space-y-6 rounded-2xl border border-line bg-surface p-5">
+      {omittedText(reply.omittedSignals).map((text) => (
+        <p key={text} className="rounded-lg bg-notice px-3 py-2 text-sm text-on-notice">
+          {text}
+        </p>
+      ))}
       {signals.map((signal, index) => (
         <Result
           key={index}
