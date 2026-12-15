@@ -85,7 +85,13 @@ export function Chat({
         .catch(() => ({}));
       if (controller.signal.aborted) return;
       if (!data.reply) {
-        throw new Error(data.error ?? "답변을 받지 못했습니다. 다시 보내 주세요.");
+        // Vercel 방화벽이 속도 제한으로 막으면 앱의 안내 문구 없이 429만 온다.
+        throw new Error(
+          data.error ??
+            (response.status === 429
+              ? "짧은 시간에 요청이 많았어요. 10분쯤 뒤에 다시 보내 주세요."
+              : "답변을 받지 못했습니다. 다시 보내 주세요."),
+        );
       }
       setMessages([...next, { role: "assistant", reply: data.reply }]);
     } catch (cause) {

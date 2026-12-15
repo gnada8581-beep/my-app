@@ -18,6 +18,10 @@ import { addUsage, dailyLimit, USAGE_COOKIE, usedToday } from "@/lib/usage";
 export const maxDuration = 120;
 
 const MODEL = "gpt-6.2-sol";
+// 서버에 직접 큰 요청을 보내 요금을 늘리지 못하게 한다.
+// 보통 상담의 대화는 몇천 자, AI 답변은 1,000토큰 이하여서 정상 사용은 걸리지 않는다.
+const MAX_TOTAL_LENGTH = 15_000;
+const MAX_OUTPUT_TOKENS = 3_000;
 
 const requestSchema = z.object({
   turns: z
@@ -52,6 +56,9 @@ export async function POST(request: Request) {
   }
 
   const { turns } = parsed.data;
+  if (turns.reduce((sum, turn) => sum + turn.text.length, 0) > MAX_TOTAL_LENGTH) {
+    return fail(400, "대화가 너무 길어졌어요. 새 상담을 눌러 다시 시작해 주세요.");
+  }
   // 화면에서 먼저 막지만, 서버에서도 확인해 외부 AI로 나가지 않게 한다.
   const kinds = findPrivateInfo(
     turns.filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n\n\n\n"),
@@ -84,6 +91,7 @@ export async function POST(request: Request) {
       model: MODEL,
       // 대화를 OpenAI의 응답 보관함에 저장하지 않도록 한다.
       store: false,
+      max_output_tokens: MAX_OUTPUT_TOKENS,
       instructions: instructions(documents),
       input: turns.map((turn) => ({ role: turn.role, content: turn.text })),
       text: {
