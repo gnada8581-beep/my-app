@@ -1,7 +1,13 @@
+import { CHECKED_ON, documents } from "@/lib/sources";
+import { Chat } from "./chat";
+
 export default function Home() {
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10">
-      <h1 className="text-2xl font-bold">생체신호 길잡이</h1>
-    </main>
+    <Chat
+      checkedOn={CHECKED_ON}
+      sources={documents.map(
+        (doc) => `${doc.title} (${doc.date} ${doc.dateLabel}, ${doc.kind})`,
+      )}
+    />
   );
 }
