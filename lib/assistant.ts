@@ -57,16 +57,35 @@ export function remainingTopics(turns: Turn[]): Topic[] {
   return TOPICS.filter((topic) => !asked.has(topic));
 }
 
-/** 마지막 판단 뒤로 사용자가 "잘 모르겠어요"라고 답한 항목 */
+// 답 전체가 "모르겠다"는 뜻일 때만 맞는다. "서로 모르는 성인 30명"은 맞지 않는다.
+const UNKNOWN_PATTERN =
+  /^(?:(?:음|글쎄요?|아직|저는|저도|그건|그것은|그 부분은|지금은|잘|솔직히)[\s,.…]*)*(?:모르겠(?:어요?|습니다|네요?|는데요?|음|다)|모름|모릅니다|몰라요?)[\s.,!~ㅠㅜ…]*$/;
+
+// 사용자가 나중에 다시 말한 항목인지 알아보는 낱말
+const TOPIC_WORDS: Record<Topic, RegExp> = {
+  "측정 목적": /목적|위해|위한|려고/,
+  "개인 식별 여부": /식별|본인|누구인지|알아보/,
+  "건강 상태 추론 여부": /건강|질병|질환|증상|진단|추론|추정/,
+  "연구 대상자": /대상|모집|참가자|참여자|자원자|성인|환자|학생|미성년|직원|어르신/,
+  "신체 부담 여부": /부담|붙이|붙여|착용|자극|운동|주사|채혈|약물/,
+};
+
+/**
+ * 마지막 판단 뒤로 사용자가 "잘 모르겠어요"라고 답한 항목.
+ * 뒤에 그 항목을 다시 말하면 빼고, 알게 된 내용인지는 AI가 읽고 판단한다.
+ */
 export function unknownTopics(turns: Turn[]): Topic[] {
-  const unknown: Topic[] = [];
+  let unknown: Topic[] = [];
   turns.forEach((turn, index) => {
     const question = turns[index - 1];
-    if (turn.role === "assistant" && !turn.topic) unknown.length = 0;
-    if (turn.role !== "user" || question?.role !== "assistant" || !question.topic) return;
-    // "모르겠어요"만 답한 짧은 말만 본다. 다른 내용이 섞인 긴 답은 AI가 읽고 판단한다.
+    if (turn.role === "assistant" && !turn.topic) unknown = [];
+    if (turn.role !== "user") return;
     const text = turn.text.trim();
-    if (text.length <= 20 && /(모르|모름|몰라)/.test(text)) unknown.push(question.topic);
+    if (!UNKNOWN_PATTERN.test(text)) {
+      unknown = unknown.filter((topic) => !TOPIC_WORDS[topic].test(text));
+    } else if (question?.role === "assistant" && question.topic) {
+      unknown.push(question.topic);
+    }
   });
   return unknown;
 }
@@ -88,10 +107,35 @@ export function outputSchema(remaining: Topic[], unknown: Topic[] = []) {
           alreadyMeasuredReply,
         ]);
   // OpenAI의 정해진 형식 기능은 맨 바깥이 객체여야 한다.
-  return z.object({ reply: replies });
+  return z.object({
+    // 답을 고르기 전에 모르는 항목부터 적게 한다.
+    missingTopics: z.array(z.enum(TOPICS)),
+    reply: replies,
+  });
 }
 
-export type ModelReply = z.infer<ReturnType<typeof outputSchema>>["reply"];
+type ModelOutput = z.infer<ReturnType<typeof outputSchema>>;
+export type ModelReply = ModelOutput["reply"];
+
+const DEFAULT_QUESTIONS: Record<Topic, string> = {
+  "측정 목적":
+    "신호를 측정해서 무엇을 알아보려고 하세요? 예를 들어 센서 정확도 비교, 질병 진단 방법 연구 등이 있어요.",
+  "개인 식별 여부":
+    "측정한 신호로 누구인지 알아보거나 본인 확인을 하나요? 예를 들어 신호로 로그인하는 기술이 여기에 해당해요.",
+  "건강 상태 추론 여부":
+    "측정한 신호로 질병이나 몸·마음의 건강 상태를 알아보나요? 예를 들어 부정맥을 찾거나 스트레스 수준을 추정하는 경우예요.",
+  "연구 대상자":
+    "어떤 분들을 모집하나요? 예를 들어 일반 성인, 미성년자, 환자, 소속 기관의 학생이나 직원이 있어요.",
+  "신체 부담 여부":
+    "센서를 붙이거나 착용하기만 하나요, 아니면 운동·자극·채혈·약물처럼 몸에 변화를 주는 절차도 있나요?",
+};
+
+/** 아직 묻지 않은 모르는 항목이 있으면, AI가 판단을 내놓아도 먼저 묻는다. (PRD 5번) */
+export function askBeforeJudging(output: ModelOutput, remaining: Topic[]): ModelReply {
+  const topic = remaining.find((item) => output.missingTopics.includes(item));
+  if (output.reply.type !== "judgment" || !topic) return output.reply;
+  return { type: "question", topic, message: DEFAULT_QUESTIONS[topic] };
+}
 
 export function instructions(documents: SourceDocument[]) {
   const library = documents
@@ -111,6 +155,9 @@ export function instructions(documents: SourceDocument[]) {
 
 독자는 법률 전문가가 아닌 연구자입니다. 쉬운 한국어 존댓말로 짧게 쓰고, 마크다운 기호는 쓰지 마세요.
 
+# 모르는 항목 적기
+missingTopics에는 아래 다섯 항목 중 대화 전체를 읽어도 알 수 없는 것을 모두 적습니다. 사용자가 이미 말했거나 말에서 분명히 알 수 있는 항목, "잘 모르겠어요"라고 답한 항목은 적지 않습니다. 추측해서 아는 것으로 치지 않습니다. 생체신호와 관련 없는 요청이면 비웁니다.
+
 # 응답 종류
 - question: 판단에 필요한 정보가 빠졌을 때. 아래 다섯 항목 중 사용자의 말에서 알 수 없는 것을 하나 골라 topic에 적고, message에 그 항목만 묻습니다. 한 번에 하나만 묻고, 답하기 쉽게 예를 짧게 듭니다.
   · 측정 목적
@@ -118,7 +165,7 @@ export function instructions(documents: SourceDocument[]) {
   · 건강 상태 추론 여부: 신호로 질병이나 몸·마음의 건강 상태를 알아내는지
   · 연구 대상자: 누구를 모집하는지 (미성년자, 환자, 소속 학생·직원 등)
   · 신체 부담 여부: 피부에 붙이는 정도인지, 주사·채혈·자극·운동·약물처럼 몸에 변화를 주는지
-  사용자가 이미 말했거나 말에서 분명히 알 수 있는 항목은 묻지 않습니다. 다섯 항목을 모두 알게 되거나, 더 물을 수 없거나, 사용자가 질문 대신 결과를 원하면 판단합니다.
+  사용자가 이미 말했거나 말에서 분명히 알 수 있는 항목은 묻지 않습니다. 다섯 항목을 모두 알게 되거나 더 물을 수 없으면 판단합니다. 사용자가 질문 대신 결과를 원해도, 모르는 항목이 있으면 판단하지 않고 먼저 묻습니다.
 - judgment: 판단할 때. signals에는 신호마다 민감정보 판단을 하나씩 적고, irb에는 연구 전체에 대한 판단을 적습니다. 신호는 사용자가 말한 순서대로 최대 ${MAX_SIGNALS}개까지만 다루고, 나머지 신호의 이름은 omittedSignals에 적습니다. 나머지가 없으면 비웁니다.
 - already_measured: 지금 묻는 연구의 측정을 이미 시작했거나 끝냈다고 할 때. 다른 질문을 하지 않고 바로 이 응답을 고릅니다. 예전에 했던 다른 연구를 말하거나 앞으로 할 계획이면 해당하지 않습니다. 이 안내를 이미 한 뒤에 사용자가 민감정보나 IRB 가능성을 물으면 judgment로 답하되 법을 어겼는지는 말하지 않습니다.
 - out_of_scope: 생체신호의 민감정보 여부나 IRB와 관련 없는 요청, 해외 법령 질문, 실제 측정 데이터 분석 요청, 어떤 신호를 측정하는지 전혀 알 수 없는 말일 때. message에 도울 수 있는 범위나 필요한 정보를 안내합니다.
@@ -130,7 +177,7 @@ export function instructions(documents: SourceDocument[]) {
   · 스트레스, 피로, 수면의 질처럼 건강에 드는지 자료에 명시되지 않은 상태를 추정함: 해석이 갈리므로 "추가 확인 필요"
   · 개인을 식별하지 않고 건강 상태도 추론하지 않음: "낮음"
   개인을 식별하려고 신호에서 특징을 추출하면 건강과 상관없이 "높음"입니다.
-- 사용자가 "잘 모르겠어요"라고 답한 항목은 다시 묻지 않습니다. 남은 항목이 있으면 이어서 묻습니다. 판단할 때 측정 목적, 개인 식별 여부, 건강 상태 추론 여부를 모르면 민감정보 판단을, 연구 대상자, 신체 부담 여부를 모르면 IRB 판단을 "추가 확인 필요"로 합니다. 무엇을 모르는지 reason에 적고, 확인하는 방법을 toCheck에 구체적으로 적습니다.
+- 사용자가 "잘 모르겠어요"라고 답한 항목은 다시 묻지 않습니다. 뒤에 그 항목을 알려주면 알려준 내용으로 판단합니다. 남은 항목이 있으면 이어서 묻습니다. 판단할 때 측정 목적, 개인 식별 여부, 건강 상태 추론 여부를 모르면 민감정보 판단을, 연구 대상자, 신체 부담 여부를 모르면 IRB 판단을 "추가 확인 필요"로 합니다. 무엇을 모르는지 reason에 적고, 확인하는 방법을 toCheck에 구체적으로 적습니다.
 - 근거는 아래 <documents>에 있는 내용만 사용합니다. 기억하고 있는 법 지식으로 빈 곳을 채우지 마세요.
 - "높음"과 "낮음"에는 citations를 1개 이상 적습니다. documentId와 article에는 문서의 id와 조항의 ref를 적힌 그대로 옮깁니다. 판단을 직접 뒷받침하는 것만 고릅니다.
 - reason에는 그 근거가 이 연구에 왜 해당하는지 2~3문장으로 적습니다. 조항을 길게 옮기지 않습니다.

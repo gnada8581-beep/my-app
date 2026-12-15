@@ -4,6 +4,7 @@ import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
 import {
   applyRules,
+  askBeforeJudging,
   instructions,
   outputSchema,
   remainingTopics,
@@ -74,6 +75,7 @@ export async function POST(request: Request) {
     return fail(503, "OpenAI 키가 없습니다. .env의 OPENAI_API_KEY를 확인해 주세요.");
   }
 
+  const remaining = remainingTopics(turns);
   const client = new OpenAI({ apiKey, timeout: 40_000, maxRetries: 1 });
 
   try {
@@ -85,7 +87,7 @@ export async function POST(request: Request) {
       instructions: instructions(documents),
       input: turns.map((turn) => ({ role: turn.role, content: turn.text })),
       text: {
-        format: zodTextFormat(outputSchema(remainingTopics(turns), unknownTopics(turns)), "reply"),
+        format: zodTextFormat(outputSchema(remaining, unknownTopics(turns)), "reply"),
       },
     },
       // 사용자가 기다리다 새 상담을 누르면 AI 요청도 멈춘다.
@@ -106,7 +108,10 @@ export async function POST(request: Request) {
       });
     }
     return Response.json({
-      reply: applyRules(response.output_parsed.reply, documents),
+      reply: applyRules(
+        askBeforeJudging(response.output_parsed, remaining),
+        documents,
+      ),
     });
   } catch (error) {
     // 대화 내용은 남기지 않고 오류 종류만 기록한다. (PRD 7번)

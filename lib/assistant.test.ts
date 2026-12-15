@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRules, outputSchema, remainingTopics, unknownTopics } from "./assistant";
+import { applyRules, askBeforeJudging, outputSchema, remainingTopics, unknownTopics } from "./assistant";
 import type { ModelReply } from "./assistant";
 import { documents } from "./sources";
 import { TOPICS } from "./types";
@@ -57,6 +57,7 @@ describe("추가 질문 개수", () => {
     const remaining = remainingTopics(asked(2));
     expect(remaining).toEqual(TOPICS.slice(2));
     const question = (topic: string) => ({
+      missingTopics: [],
       reply: { type: "question", topic, message: "?" },
     });
     expect(outputSchema(remaining).safeParse(question(TOPICS[0])).success).toBe(false);
@@ -65,7 +66,7 @@ describe("추가 질문 개수", () => {
 
   it("5개를 모두 물으면 더 물을 수 없다", () => {
     const schema = outputSchema(remainingTopics(asked(5)));
-    const question = { reply: { type: "question", topic: TOPICS[0], message: "?" } };
+    const question = { missingTopics: [], reply: { type: "question", topic: TOPICS[0], message: "?" } };
     expect(schema.safeParse(question).success).toBe(false);
   });
 
@@ -85,10 +86,10 @@ describe("예외 상황", () => {
     expect(unknownTopics(turns)).toEqual(["건강 상태 추론 여부"]);
     const schema = outputSchema(remainingTopics(turns), unknownTopics(turns));
     const high = judgment([real]);
-    expect(schema.safeParse({ reply: high }).success).toBe(false);
+    expect(schema.safeParse({ missingTopics: [], reply: high }).success).toBe(false);
     if (high.type !== "judgment") throw new Error("판단이어야 한다");
     high.signals[0].level = "추가 확인 필요";
-    expect(schema.safeParse({ reply: high }).success).toBe(true);
+    expect(schema.safeParse({ missingTopics: [], reply: high }).success).toBe(true);
   });
 
   it("신호가 3개를 넘으면 나머지는 이름만 알려준다", () => {
@@ -99,5 +100,40 @@ describe("예외 상황", () => {
     if (result.type !== "judgment") throw new Error("판단이어야 한다");
     expect(result.signals).toHaveLength(3);
     expect(result.omittedSignals).toEqual(["체온"]);
+  });
+});
+
+describe("모르는 항목 처리", () => {
+  const afterAnswer = (...answers: string[]) =>
+    unknownTopics(
+      answers.flatMap((text, index): Turn[] => [
+        { role: "assistant", text: "질문", topic: TOPICS[index + 2] },
+        { role: "user", text },
+      ]),
+    );
+
+  it.each(["잘 모르겠어요", "모르겠습니다.", "음... 아직 잘 모르겠어요", "몰라요"])(
+    "모른다는 답으로 본다: %s",
+    (text) => expect(afterAnswer(text)).toEqual(["건강 상태 추론 여부"]),
+  );
+
+  it.each(["서로 모르는 성인 30명이요", "본인도 모르는 질병을 찾아요"])(
+    "정상적인 답으로 본다: %s",
+    (text) => expect(afterAnswer(text)).toEqual([]),
+  );
+
+  it("뒤에 그 항목을 알려주면 모르는 항목에서 뺀다", () => {
+    expect(afterAnswer("잘 모르겠어요", "일반 성인이요")).toEqual(["건강 상태 추론 여부"]);
+    expect(
+      afterAnswer("잘 모르겠어요", "성인이요. 건강 상태는 추론하지 않아요"),
+    ).toEqual([]);
+  });
+
+  it("묻지 않은 항목을 모르면 판단 대신 먼저 묻는다", () => {
+    const output = { missingTopics: ["연구 대상자" as const], reply: judgment([real]) };
+    const asked = askBeforeJudging(output, [...TOPICS]);
+    expect(asked).toMatchObject({ type: "question", topic: "연구 대상자" });
+    // 이미 물은 항목이면 되풀이하지 않고 판단한다.
+    expect(askBeforeJudging(output, ["측정 목적"]).type).toBe("judgment");
   });
 });
