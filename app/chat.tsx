@@ -26,9 +26,11 @@ function toTurn(message: Message): Turn {
 
 export function Chat({
   checkedOn,
+  nextCheckOn,
   sources,
 }: {
   checkedOn: string;
+  nextCheckOn: string;
   sources: string[];
 }) {
   // 대화는 이 화면에만 있고 어디에도 저장하지 않는다. 새로고침하면 사라진다. (PRD 7번)
@@ -160,6 +162,7 @@ export function Chat({
                   <li key={source}>{source}</li>
                 ))}
               </ul>
+              <p className="mt-2">다음 개정 확인 예정일 {nextCheckOn}</p>
             </details>
           </div>
         ) : (

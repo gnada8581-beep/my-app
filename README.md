@@ -24,3 +24,11 @@ npm run lint
 npm run build
 npm test
 ```
+
+## 법령 자료 관리
+
+분기마다 법령과 안내서가 바뀌었는지 확인합니다. 다음 확인 날짜는 `lib/sources/index.ts`의 `NEXT_CHECK_ON`에 있습니다. 확인한 뒤에는 바뀐 조항과 `CHECKED_ON`, `NEXT_CHECK_ON`을 함께 고칩니다.
+
+## 정확도 확인
+
+방법은 `eval/README.md`에 있습니다. 정답표를 아직 채우지 않아 정답률은 재지 않았습니다.
